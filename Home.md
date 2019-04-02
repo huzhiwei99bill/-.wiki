@@ -73,3 +73,65 @@ sudo docker volume ls
 #sh ./reset-iptables.sh
 #systemctl restart docker
 
+
+
+
+
+[root@test23 ~]# cat reset-node-iptables.sh 
+#!/bin/sh
+
+#stop firewalld and replace to iptables
+
+removeFirewall(){
+        systemctl stop firewalld
+
+        yum -y erase firewalld
+        yum -y install iptables-services
+
+        test -f /etc/sysconfig/iptables && rm -rf /etc/sysconfig/iptables
+
+        systemctl start iptables
+}
+
+resetIptablesRule(){
+
+        iptables -t nat -F
+        iptables -t nat -X
+
+        iptables -F
+        iptables -X
+
+        # Accept 127.0.0.1
+        iptables -I INPUT -i lo -j ACCEPT
+
+        # Accept ping
+        iptables -I INPUT -p icmp -j ACCEPT
+         
+        # Accept port 22
+        iptables -I INPUT -i em1 -p tcp --dport 22 -j ACCEPT
+        iptables -I INPUT -i em1 -p tcp --dport 80 -j ACCEPT
+        iptables -I INPUT -i em1 -p tcp --dport 179 -j ACCEPT
+        iptables -I INPUT -i em1 -p tcp --dport 443 -j ACCEPT
+        iptables -I INPUT -i em1 -p tcp --dport 6443 -j ACCEPT
+        iptables -I INPUT -i em1 -p tcp --dport 8080 -j ACCEPT
+        iptables -I INPUT -i em1 -p tcp --dport 10248:10256 -j ACCEPT
+        iptables -I INPUT -i em1 -p tcp --dport 30000:32767 -j ACCEPT
+
+        # Allow full outgoing connection but no incomming stuff
+        iptables -I INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
+
+        iptables -I POSTROUTING -s 172.17.0.1/16 ! -o docker0 -j MASQUERADE
+
+        # Allow All data response
+        iptables -I OUTPUT -j ACCEPT
+        iptables -I FORWARD -j ACCEPT
+
+        iptables -P INPUT DROP
+
+        iptables-save > /etc/sysconfig/iptables
+        systemctl restart iptables
+        systemctl enable iptables
+}
+
+removeFirewall
+resetIptablesRule
