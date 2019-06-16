@@ -410,3 +410,14 @@ spec:
     - name: IDC
       value: "cloud-test1"
 
+
+
+istio helm安装
+helm install install/kubernetes/helm/istio --name istio --namespace istio-system \
+--set gateways.istio-ingressgateway.type=NodePort \
+--set gateways.istio-egressgateway.type=NodePort \
+--set grafana.enabled=true --set ingress.enabled=true \
+--set ingress.service.type=NodePort \
+--set tracing.enabled=true \
+--set servicegraph.enabled=true \
+--set grafana.service.type=NodePort
