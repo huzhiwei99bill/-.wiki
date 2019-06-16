@@ -153,3 +153,260 @@ do
    modprobe $var
   fi
 done
+
+
+
+
+
+
+
+
+
+
+
+安装traefik ingress controller 
+
+（1）traefik-deployment.yaml
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: traefik-ingress-controller
+  namespace: kube-system
+---
+kind: Deployment
+apiVersion: extensions/v1beta1
+metadata:
+  name: traefik-ingress-controller
+  namespace: kube-system
+  labels:
+    k8s-app: traefik-ingress-lb
+spec:
+  replicas: 1
+  template:
+    metadata:
+      labels:
+        k8s-app: traefik-ingress-lb
+        name: traefik-ingress-lb
+    spec:
+      nodeSelector:
+        traefik: "true"
+      serviceAccountName: traefik-ingress-controller
+      terminationGracePeriodSeconds: 2
+      containers:
+      - image: registry.**.cn/library/traefik:1.7.10-alpine
+        name: traefik-ingress-lb
+        ports:
+        - name: http
+          containerPort: 80
+          hostPort: 80
+        - name: https
+          containerPort: 443
+          hostPort: 443
+        - name: admin
+          containerPort: 8080
+          hostPort: 8080
+        volumeMounts:
+        - mountPath: "/opt/conf/k8s/ssl"
+          name: "ssl"
+        - mountPath: "/opt/conf/k8s/conf"
+          name: "config"
+        securityContext:
+          capabilities:
+            drop:
+            - ALL
+            add:
+            - NET_BIND_SERVICE
+        args:
+        - --configFile=/opt/conf/k8s/conf/traefik.toml
+        - --api
+        - --kubernetes
+        - --logLevel=INFO
+      volumes:
+      - name: ssl
+        secret:
+          secretName: traefik-cert
+      - name: config
+        configMap:
+          name: traefik-conf
+---
+kind: Service
+apiVersion: v1
+metadata:
+  name: traefik-ingress-service
+  namespace: kube-system
+spec:
+  selector:
+    k8s-app: traefik-ingress-lb
+  ports:
+    - protocol: TCP
+      port: 80
+      name: web
+    - protocol: TCP
+      port: 443
+      name: web-https
+    - protocol: TCP
+      port: 8080
+      name: admin
+
+（2）traefik-rbac.yaml
+---
+kind: ClusterRole
+apiVersion: rbac.authorization.k8s.io/v1beta1
+metadata:
+  name: traefik-ingress-controller
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - services
+      - endpoints
+      - secrets
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - extensions
+    resources:
+      - ingresses
+    verbs:
+      - get
+      - list
+      - watch
+---
+kind: ClusterRoleBinding
+apiVersion: rbac.authorization.k8s.io/v1beta1
+metadata:
+  name: traefik-ingress-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: traefik-ingress-controller
+subjects:
+- kind: ServiceAccount
+  name: traefik-ingress-controller
+  namespace: kube-system
+
+（3）cat traefik.toml
+logLevel = "ERROR"
+defaultEntryPoints = ["http","https"]
+[entryPoints]
+  [entryPoints.http]
+  address = ":80"
+    entryPoint = "https"
+  [entryPoints.https]
+  address = ":443"
+    [entryPoints.https.tls]
+      [[DefaultCertificate]]
+      certFile = "/opt/conf/k8s/ssl/cloud.pem"
+      keyFile = "/opt/conf/k8s/ssl/cloud.key"
+
+
+rancher配置文件
+集群配置信息
+addon_job_timeout: 30
+authentication: 
+  strategy: "x509"
+bastion_host: 
+  ssh_agent_auth: false
+ignore_docker_version: true
+# 
+#   # 当前仅支持nginx的ingress
+#   # 设置`provider: none`从而禁用ingress控制器
+#   # 通过node_selector可以指定在某些节点上运行ingress控制器，例如: 
+#      provider: nginx
+#      node_selector:
+#        app: ingress
+# 
+ingress: 
+  provider: "none"
+kubernetes_version: "v1.12.3-rancher1-1"
+monitoring: 
+  provider: "metrics-server"
+# 
+#   # 如果您在AWS上使用calico
+# 
+#      network:
+#        plugin: calico
+#        calico_network_provider:
+#          cloud_provider: aws
+# 
+#   # 指定flannel的网络接口
+# 
+#      network:
+#        plugin: flannel
+#        flannel_network_provider:
+#          iface: eth1
+# 
+#   # 指定canal网络插件的flannel网络接口
+# 
+#      network:
+#        plugin: canal
+#        canal_network_provider:
+#          iface: eth1
+# 
+network: 
+  options: 
+    flannel_backend_type: "vxlan"
+  plugin: "calico"
+# 
+#  # 自定义服务参数
+#      services:
+#        kube_api:
+#          service_cluster_ip_range: 10.43.0.0/16
+#        kube_controller:
+#          cluster_cidr: 10.42.0.0/16
+#          service_cluster_ip_range: 10.43.0.0/16
+#        kubelet:
+#          cluster_domain: cluster.local
+#          cluster_dns_server: 10.43.0.10
+#          # 扩展变量 
+#          extra_args:
+#            # 修改节点最大Pod数量
+#            max-pods: '250' 
+#        etcd:
+#          # 修改空间配额为$((4*1024*1024*1024))，默认2G,最大8G
+#          extra_args:
+#            quota-backend-bytes: '4294967296'
+# 
+services: 
+  etcd: 
+    creation: "12h"
+    extra_args: 
+      election-timeout: "5000"
+      heartbeat-interval: "500"
+    retention: "72h"
+    snapshot: true
+  kube-api: 
+    extra_args: 
+      enable-admission-plugins: "NamespaceLifecycle,LimitRanger,ServiceAccount,DefaultStorageClass,DefaultTolerationSeconds,MutatingAdmissionWebhook,ValidatingAdmissionWebhook,ResourceQuota,PodPreset"
+      runtime-config: "rbac.authorization.k8s.io/v1alpha1=true,settings.k8s.io/v1alpha1=true,apiextensions.k8s.io/v1beta1=true"
+    pod_security_policy: false
+    service_node_port_range: "30000-32767"
+  kubelet: 
+    fail_swap_on: false
+ssh_agent_auth: false
+
+podpreset 配置文件
+
+cat podreset_test1.yaml
+apiVersion: settings.k8s.io/v1alpha1
+kind: PodPreset
+metadata:
+  name: base-env-test1
+  namespace: test1
+spec:
+  selector:
+    matchLabels:
+      role: app
+  env:
+    - name: MY_NAMESPACE
+      value: "test1"
+    - name: APOLLO_META
+      value: "http://apollo-uat.test.com:8080"
+    - name: ENV
+      value: "UAT"
+    - name: IDC
+      value: "cloud-test1"
+
